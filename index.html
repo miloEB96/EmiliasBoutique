@@ -86,10 +86,21 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
 </nav>
 <main>
 <section id="tabInventory" class="tab-panel">
+  <div id="invAlertBanner" class="alert-banner hidden">
+    <span id="invAlertText"></span>
+    <button type="button" class="danger" id="btnFilterLowStock">Ver stock bajo</button>
+  </div>
   <section class="kpis" id="kpiGrid"></section>
   <section class="toolbar">
     <input id="searchInput" type="search" placeholder="Buscar por referencia, prenda o categoría..." style="min-width:260px">
-    <small id="historySummary" style="color:var(--muted)"></small>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <select id="invStockFilter">
+        <option value="all">Todo el inventario</option>
+        <option value="low">Solo stock bajo (≤ 4)</option>
+        <option value="ok">Stock OK</option>
+      </select>
+      <small id="historySummary" style="color:var(--muted)"></small>
+    </div>
   </section>
   <section class="table-wrap"><table>
     <thead><tr><th>Referencia</th><th>Categoría</th><th>Andes</th><th>Santa Bárbara</th><th>Precio compra</th><th>Precio venta</th><th>Estado</th><th>Acciones</th></tr></thead>
@@ -367,6 +378,7 @@ function switchTab(tab){
   document.getElementById('btnAddSale').classList.toggle('hidden',tab!=='sales');
   document.getElementById('btnGeneralPayment').classList.toggle('hidden',tab!=='invoices'||!isAdmin());
   document.getElementById('btnAddInvoice').classList.toggle('hidden',tab!=='invoices'||!isAdmin());
+  if(tab==='inventory')render();
   if(tab==='sales')renderSales();
   if(tab==='invoices')renderInvoices();
   if(tab==='accounts'){renderAccounts();fetchAccountsCloud();}
@@ -394,14 +406,28 @@ function applyRoleUI(){
 function render(){
   const sede=document.getElementById('sedeFilter').value;
   const q=document.getElementById('searchInput').value.trim().toLowerCase();
-  const filtered=state.products.filter(p=>(p.name+p.category+p.id).toLowerCase().includes(q));
+  const sf=document.getElementById('invStockFilter').value;
+  const lowItems=state.products.filter(p=>(+p.andes)+(+p.sb)<=4);
+  const banner=document.getElementById('invAlertBanner');
+  if(lowItems.length){
+    banner.classList.remove('hidden');
+    document.getElementById('invAlertText').innerHTML=`<strong>Reposición:</strong> ${lowItems.length} referencia(s) con stock bajo (≤ 4 unidades).`;
+  }else{
+    banner.classList.add('hidden');
+  }
+  const filtered=state.products.filter(p=>{
+    const matchText=(p.name+p.category+p.id).toLowerCase().includes(q);
+    const isLow=(+p.andes)+(+p.sb)<=4;
+    const matchStock=sf==='all'||(sf==='low'&&isLow)||(sf==='ok'&&!isLow);
+    return matchText&&matchStock;
+  });
   const totalAndes=state.products.reduce((a,p)=>a+(+p.andes||0),0);
   const totalSB=state.products.reduce((a,p)=>a+(+p.sb||0),0);
   const units=sede==='andes'?totalAndes:sede==='santabarbara'?totalSB:totalAndes+totalSB;
   const unitsOf=p=>sede==='andes'?p.andes:sede==='santabarbara'?p.sb:(+p.andes)+(+p.sb);
   const saleVal=state.products.reduce((a,p)=>a+unitsOf(p)*(+p.price||0),0);
   const costVal=state.products.reduce((a,p)=>a+unitsOf(p)*(+p.cost_price||0),0);
-  const low=state.products.filter(p=>(+p.andes)+(+p.sb)<=4).length;
+  const low=lowItems.length;
   document.getElementById('kpiGrid').innerHTML=`
     <div class="card"><div class="label">Unidades activas</div><div class="val">${units}</div></div>
     <div class="card"><div class="label">Andes / Santa Bárbara</div><div class="val">${totalAndes} / ${totalSB}</div></div>
@@ -418,9 +444,11 @@ function render(){
       <button class="qty-btn" onclick="adjust('${p.id}',1)">+</button>
       ${isAdmin()?`<button class="qty-btn" onclick="openEditProduct('${p.id}')">Editar</button>
       <button class="danger del-btn" onclick="removeProduct('${p.id}')">Eliminar</button>`:''}
-    </td></tr>`}).join('');
+    </td></tr>`}).join('')||`<tr><td colspan="8" style="text-align:center;color:var(--muted)">No hay referencias para el filtro.</td></tr>`;
   document.getElementById('historySummary').textContent='Movimientos registrados: '+state.moves;
 }
+document.getElementById('btnFilterLowStock').onclick=()=>{document.getElementById('invStockFilter').value='low';render();};
+document.getElementById('invStockFilter').addEventListener('change',render);
 async function adjust(id,delta){
   const sede=document.getElementById('sedeFilter').value;
   const key=sede==='santabarbara'?'sb':'andes';
