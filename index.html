@@ -5,8 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Emilia's Boutique — Inventario, Ventas, Facturas, Separados y Fiados</title>
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png">
+<link rel="icon" type="image/svg+xml" href="./icon.svg">
+<link rel="apple-touch-icon" href="./icon.svg">
 <meta name="theme-color" content="#121212">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://jfmexvcrihhsxyybrpym.supabase.co" crossorigin>
 <style>
 :root{--bg:#121212;--panel:#1e1e1e;--panel-2:#262626;--gold:#d4af37;--gold-soft:rgba(212,175,55,.16);--text:#f5f5f5;--muted:#a3a3a3;--border:#333;--ok:#22c55e;--warn:#eab308;--low:#ef4444;--info:#38bdf8}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -56,7 +59,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
 </head>
 <body>
 <header>
-  <div class="brand"><img src="./icon-192.png" alt="EB"><div>
+  <div class="brand"><img src="./icon.svg" alt="EB"><div>
     <h1>Emilia's Boutique</h1>
     <small>Inventario, Ventas, Facturas, Separados y Fiados · Andes y Santa Bárbara</small>
   </div></div>
@@ -140,6 +143,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
     <thead><tr><th>Fecha</th><th>Movimiento / Producto</th><th>Sede</th><th>Cant.</th><th>Precio unit.</th><th>Total venta</th><th>Flujo / Ganancia</th><th>Pago</th><th>Notas</th><th>Acciones</th></tr></thead>
     <tbody id="salesBody"></tbody>
   </table></section>
+    <div id="salesPagination" class="toolbar" aria-live="polite"></div>
 </section>
 
 <section id="tabInvoices" class="tab-panel hidden">
@@ -353,17 +357,43 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
   <div id="ebLoginError" style="margin-top:10px;font-size:12px;color:#ff6b6b"></div>
 </form></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const SUPABASE_URL = 'https://jfmexvcrihhsxyybrpym.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_820ivWSsIy3hOn7TNHedfA_6vKxIlp4';
-const sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let sbClient = null;
+const sbClientReady = new Promise(resolve => {
+  const script = document.createElement('script');
+  script.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+  script.async = true;
+  script.onload = () => {
+    try {
+      sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      resolve(sbClient);
+    } catch (error) {
+      console.error('No se pudo inicializar Supabase:', error);
+      document.getElementById('syncStatus').textContent = 'Modo local · nube no disponible';
+      resolve(null);
+    }
+  };
+  script.onerror = () => {
+    console.error('No se pudo cargar el SDK de Supabase.');
+    document.getElementById('syncStatus').textContent = 'Modo local · nube no disponible';
+    resolve(null);
+  };
+  document.head.appendChild(script);
+});
+async function getSupabaseClient() {
+  return sbClient || await sbClientReady;
+}
 </script>
 <script>
 const STORAGE_KEY='emilias_boutique_inv_v1', SALES_STORAGE_KEY='emilias_boutique_sales_v1',
 INV_STORAGE_KEY='emilias_boutique_invoices_v1', CLOSE_BASE_KEY='emilias_boutique_cash_base_v1',
 ACCOUNTS_KEY='emilias_boutique_accounts_v1', ACCOUNTS_PAYMENTS_KEY='emilias_boutique_account_payments_v1';
-let activeTab='inventory', currentRole='admin', currentSede=null, saleCart=[], activeHistoryAccountId=null;
+let activeTab='inventory', currentRole='staff', currentSede=null, saleCart=[], activeHistoryAccountId=null;
+let salesPage=1, salesSearchTimer;
+const SALES_PAGE_SIZE=100;
+let cloudSyncEnabled=false, cloudLoads={};
 const isAdmin=()=>currentRole==='admin';
 const SEED=[
  {id:'EB-01',name:'Tenis Chunky Blanco/Dorado',category:'Calzado',andes:8,sb:6,cost_price:95000,price:165000},
@@ -400,9 +430,9 @@ function switchTab(tab){
   document.getElementById('btnGeneralPayment').classList.toggle('hidden',tab!=='invoices'||!isAdmin());
   document.getElementById('btnAddInvoice').classList.toggle('hidden',tab!=='invoices'||!isAdmin());
   if(tab==='inventory')render();
-  if(tab==='sales')renderSales();
-  if(tab==='invoices')renderInvoices();
-  if(tab==='accounts'){renderAccounts();fetchAccountsCloud();}
+  if(tab==='sales'){renderSales();loadCloudSection('sales');}
+  if(tab==='invoices'){renderInvoices();loadCloudSection('invoices');}
+  if(tab==='accounts'){renderAccounts();loadCloudSection('accounts');}
 }
 document.getElementById('tabInventoryBtn').onclick=()=>switchTab('inventory');
 document.getElementById('tabSalesBtn').onclick=()=>switchTab('sales');
@@ -607,6 +637,9 @@ function getFilteredSales(){
 function renderSales(){
   populateSalesYears();
   const filtered=getFilteredSales(), today=todayStr();
+  const pageCount=Math.max(1,Math.ceil(filtered.length/SALES_PAGE_SIZE));
+  salesPage=Math.min(salesPage,pageCount);
+  const visible=filtered.slice((salesPage-1)*SALES_PAGE_SIZE,salesPage*SALES_PAGE_SIZE);
   const todayNet=sales.filter(s=>s.sale_date===today)
     .reduce((a,s)=>a+(isExitRecord(s)?-(+s.unit_cost||0):(+s.total_sale||0)),0);
   const revenue=filtered.reduce((a,s)=>a+(isExitRecord(s)?0:+s.total_sale||0),0);
@@ -618,7 +651,7 @@ function renderSales(){
     <div class="card"><div class="label">Salidas / Egresos</div><div class="val" style="color:#fca5a5">${fmtCOP(exits)}</div></div>
     <div class="card"><div class="label">${isAdmin()?'Ganancia / Flujo neto':'Movimientos'}</div><div class="val">${isAdmin()?fmtCOP(profit):filtered.length}</div></div>`;
   renderCashClose();
-  salesBody.innerHTML=filtered.length?filtered.map(s=>{
+  salesBody.innerHTML=visible.length?visible.map(s=>{
     const exit=isExitRecord(s),pv=+s.profit||0;
     return`<tr><td>${esc(s.sale_date||'')}</td>
     <td><strong>${esc(s.product_name)}</strong><br><small style="color:var(--muted)">${esc(s.product_id)}</small></td>
@@ -629,6 +662,25 @@ function renderSales(){
     <td>${esc(s.payment_method)}</td><td>${esc(s.notes||'')}</td>
     <td>${isAdmin()?`<button class="danger del-btn" onclick="removeSale('${s.id}')">Eliminar</button>`:''}</td></tr>`;
   }).join(''):`<tr><td colspan="10" style="text-align:center;color:var(--muted)">No hay movimientos.</td></tr>`;
+  const pagination=document.getElementById('salesPagination');
+  pagination.replaceChildren();
+  if(pageCount>1){
+    const label=document.createElement('small');
+    label.style.color='var(--muted)';
+    label.textContent=`${filtered.length} movimientos · página ${salesPage} de ${pageCount}`;
+    const controls=document.createElement('div');
+    controls.style.cssText='display:flex;gap:8px';
+    const previous=document.createElement('button');
+    previous.textContent='Anterior';
+    previous.disabled=salesPage===1;
+    previous.onclick=()=>{salesPage--;renderSales()};
+    const next=document.createElement('button');
+    next.textContent='Siguiente';
+    next.disabled=salesPage===pageCount;
+    next.onclick=()=>{salesPage++;renderSales()};
+    controls.append(previous,next);
+    pagination.append(label,controls);
+  }
 }
 async function removeSale(id){
   if(!isAdmin())return;
@@ -739,13 +791,17 @@ saleForm.addEventListener('submit',async e=>{
   sales.unshift(rec);saveSalesLocal();saleDialog.close();renderSales();
   await upsertSaleCloud(rec);
 });
-salesSearch.addEventListener('input',renderSales);
-salesTypeFilter.addEventListener('change',renderSales);
-salesSedeFilter.addEventListener('change',renderSales);
-salesPeriodType.addEventListener('change',()=>{syncSalesPeriodInputs();renderSales()});
-salesDayInput.addEventListener('change',()=>{if(salesDayInput.value){closeDate.value=salesDayInput.value;syncOpeningBaseInput()}renderSales()});
-salesMonthInput.addEventListener('change',renderSales);
-salesYearInput.addEventListener('change',renderSales);
+salesSearch.addEventListener('input',()=>{
+  salesPage=1;
+  clearTimeout(salesSearchTimer);
+  salesSearchTimer=setTimeout(renderSales,150);
+});
+salesTypeFilter.addEventListener('change',()=>{salesPage=1;renderSales()});
+salesSedeFilter.addEventListener('change',()=>{salesPage=1;renderSales()});
+salesPeriodType.addEventListener('change',()=>{salesPage=1;syncSalesPeriodInputs();renderSales()});
+salesDayInput.addEventListener('change',()=>{salesPage=1;if(salesDayInput.value){closeDate.value=salesDayInput.value;syncOpeningBaseInput()}renderSales()});
+salesMonthInput.addEventListener('change',()=>{salesPage=1;renderSales()});
+salesYearInput.addEventListener('change',()=>{salesPage=1;renderSales()});
 </script>
 <script>
 function getInvoicePaid(inv){
@@ -935,7 +991,9 @@ async function openAccountHistory(id){
   };
   renderRows();
   accountHistoryDialog.showModal();
-  const{data,error}=await sbClient.from('customer_payments').select('*').eq('account_id',id).order('payment_date',{ascending:false});
+  const client=await getSupabaseClient();
+  if(!client)return;
+  const{data,error}=await client.from('customer_payments').select('*').eq('account_id',id).order('payment_date',{ascending:false});
   if(!error&&Array.isArray(data)){
     customerPayments=[...customerPayments.filter(p=>p.account_id!==id),...data];
     saveAccountPaymentsLocal();
@@ -956,7 +1014,9 @@ btnSendHistWa.onclick=()=>{
   window.open(url,'_blank','noopener');
 };
 async function syncAccountCloud(acc){
-  const{error}=await sbClient.from('customer_accounts').upsert({
+  const client=await getSupabaseClient();
+  if(!client)return;
+  const{error}=await client.from('customer_accounts').upsert({
     id:acc.id,tipo:acc.tipo,cliente:acc.cliente,celular:acc.celular,sede:acc.sede,
     product_id:acc.product_id,product_name:acc.product_name,qty:acc.qty||1,
     total:acc.total,abonado:acc.abonado,estado:accountStatus(acc),
@@ -966,17 +1026,10 @@ async function syncAccountCloud(acc){
   if(error)console.warn(error.message);
 }
 async function upsertAccountPaymentCloud(pay){
-  const{error}=await sbClient.from('customer_payments').upsert(pay,{onConflict:'id'});
+  const client=await getSupabaseClient();
+  if(!client)return;
+  const{error}=await client.from('customer_payments').upsert(pay,{onConflict:'id'});
   if(error)console.warn(error.message);
-}
-async function fetchAccountsCloud(){
-  const [accRes,payRes]=await Promise.all([
-    sbClient.from('customer_accounts').select('*').order('created_at',{ascending:false}),
-    sbClient.from('customer_payments').select('*').order('payment_date',{ascending:false})
-  ]);
-  if(!accRes.error&&Array.isArray(accRes.data)){customerAccounts=accRes.data;saveAccountsLocal();}
-  if(!payRes.error&&Array.isArray(payRes.data)){customerPayments=payRes.data;saveAccountPaymentsLocal();}
-  renderAccounts();
 }
 function renderAccounts(){
   const q=accountsSearch.value.trim().toLowerCase(),type=accountsTypeFilter.value,sf=accountsStatusFilter.value;
@@ -1117,15 +1170,23 @@ accountForm.addEventListener('submit',async e=>{
 <script>
 // ===== SUPABASE SYNC =====
 async function upsertProductCloud(p){
-  const{error}=await sbClient.from('products').upsert({
+  const client=await getSupabaseClient();
+  if(!client)return;
+  const{error}=await client.from('products').upsert({
     id:p.id,name:p.name,category:p.category,andes:p.andes,sb:p.sb,
     cost_price:p.cost_price,price:p.price,updated_at:new Date().toISOString()
   },{onConflict:'id'});
   if(error)console.warn(error.message);
 }
-async function deleteProductCloud(id){await sbClient.from('products').delete().eq('id',id)}
+async function deleteProductCloud(id){
+  const client=await getSupabaseClient();
+  if(!client)return;
+  await client.from('products').delete().eq('id',id);
+}
 async function upsertSaleCloud(s){
-  const{error}=await sbClient.from('sales').upsert({
+  const client=await getSupabaseClient();
+  if(!client)return;
+  const{error}=await client.from('sales').upsert({
     id:s.id,product_id:s.product_id,product_name:s.product_name,sede:s.sede,
     qty:s.qty,unit_cost:s.unit_cost,unit_price:s.unit_price,total_sale:s.total_sale,
     profit:s.profit,payment_method:s.payment_method,sale_date:s.sale_date,
@@ -1133,62 +1194,142 @@ async function upsertSaleCloud(s){
   },{onConflict:'id'});
   if(error)console.warn(error.message);
 }
-async function deleteSaleCloud(id){await sbClient.from('sales').delete().eq('id',id)}
+async function deleteSaleCloud(id){
+  const client=await getSupabaseClient();
+  if(!client)return;
+  await client.from('sales').delete().eq('id',id);
+}
 async function upsertInvoiceCloud(inv){
-  const{error}=await sbClient.from('invoices').upsert({
+  const client=await getSupabaseClient();
+  if(!client)return;
+  const{error}=await client.from('invoices').upsert({
     id:inv.id,supplier:inv.supplier,invoice_number:inv.invoice_number,
     issue_date:inv.issue_date,sede:inv.sede,amount:inv.amount,
     status:inv.status,notes:inv.notes||'',updated_at:new Date().toISOString()
   },{onConflict:'id'});
   if(error)console.warn(error.message);
 }
-async function deleteInvoiceCloud(id){await sbClient.from('invoices').delete().eq('id',id)}
+async function deleteInvoiceCloud(id){
+  const client=await getSupabaseClient();
+  if(!client)return;
+  await client.from('invoices').delete().eq('id',id);
+}
 
+async function loadCloudSection(section){
+  if(!cloudSyncEnabled||cloudLoads[section])return cloudLoads[section];
+  cloudLoads[section]=(async()=>{
+    const client=await getSupabaseClient();
+    if(!client)return;
+    if(section==='inventory'){
+      const{data,error}=await client.from('products').select('*');
+      if(error)console.warn('No se pudo sincronizar el inventario:',error.message);
+      else if(Array.isArray(data)&&data.length){state.products=data;saveState();}
+      render();
+    }else if(section==='sales'){
+      const{data,error}=await client.from('sales').select('*').order('sale_date',{ascending:false});
+      if(error)console.warn('No se pudieron sincronizar las ventas:',error.message);
+      else if(Array.isArray(data)){sales=data;saveSalesLocal();}
+      renderSales();
+    }else if(section==='invoices'&&isAdmin()){
+      const{data,error}=await client.from('invoices').select('*');
+      if(error)console.warn('No se pudieron sincronizar las facturas:',error.message);
+      else if(Array.isArray(data)){invoices=data;saveInvoicesLocal();}
+      renderInvoices();
+    }else if(section==='accounts'){
+      const[accRes,payRes]=await Promise.all([
+        client.from('customer_accounts').select('*').order('created_at',{ascending:false}),
+        client.from('customer_payments').select('*').order('payment_date',{ascending:false})
+      ]);
+      if(accRes.error)console.warn('No se pudo sincronizar la cartera:',accRes.error.message);
+      else if(Array.isArray(accRes.data)){customerAccounts=accRes.data;saveAccountsLocal();}
+      if(payRes.error)console.warn('No se pudieron sincronizar los abonos:',payRes.error.message);
+      else if(Array.isArray(payRes.data)){customerPayments=payRes.data;saveAccountPaymentsLocal();}
+      renderAccounts();
+    }
+    const userLabel=isAdmin()?'Admin':currentSede||currentRole;
+    setSyncBadge(section==='inventory'?'Inventario sincronizado · '+userLabel:'Sincronizado · '+userLabel);
+  })().catch(error=>{
+    console.error(`Error al sincronizar ${section}:`,error);
+    setSyncBadge('Error de sincronización');
+    cloudLoads[section]=null;
+  });
+  return cloudLoads[section];
+}
 async function fetchCloudData(){
-  const [pr,sa,inv,acc,pay]=await Promise.all([
-    sbClient.from('products').select('*'),
-    sbClient.from('sales').select('*').order('sale_date',{ascending:false}),
-    isAdmin()?sbClient.from('invoices').select('*'):Promise.resolve({data:[]}),
-    sbClient.from('customer_accounts').select('*').order('created_at',{ascending:false}),
-    sbClient.from('customer_payments').select('*').order('payment_date',{ascending:false})
-  ]);
-  if(!pr.error&&Array.isArray(pr.data)&&pr.data.length){state.products=pr.data;saveState();}
-  if(!sa.error&&Array.isArray(sa.data)){sales=sa.data;saveSalesLocal();}
-  if(inv&&!inv.error&&Array.isArray(inv.data)){invoices=inv.data;saveInvoicesLocal();}
-  if(!acc.error&&Array.isArray(acc.data)){customerAccounts=acc.data;saveAccountsLocal();}
-  if(!pay.error&&Array.isArray(pay.data)){customerPayments=pay.data;saveAccountPaymentsLocal();}
-  setSyncBadge('Sincronizado · '+(isAdmin()?'Admin':currentSede||currentRole));
-  render();renderSales();renderInvoices();renderAccounts();
+  await loadCloudSection('inventory');
 }
 async function loadMyRole(){
-  const{data:{user}}=await sbClient.auth.getUser();
-  if(!user)return false;
-  const{data}=await sbClient.from('profiles').select('role,sede').eq('id',user.id).single();
-  if(data){currentRole=data.role;currentSede=data.sede;}
-  else{currentRole='admin';currentSede=null;}
+  cloudSyncEnabled=false;
+  const client=await getSupabaseClient();
+  if(!client)return false;
+  const{data:{user},error:userError}=await client.auth.getUser();
+  if(userError){
+    console.warn('No se pudo comprobar el usuario:',userError.message);
+    cloudSyncEnabled=false;
+    currentRole='staff';
+    currentSede=null;
+    setSyncBadge('Perfil no disponible · acceso limitado');
+    applyRoleUI();
+    return false;
+  }
+  if(!user){
+    currentRole='staff';
+    currentSede=null;
+    applyRoleUI();
+    return false;
+  }
+  const{data,error}=await client.from('profiles').select('role,sede').eq('id',user.id).single();
+  if(error){
+    console.warn('No se pudo cargar el perfil:',error.message);
+    cloudSyncEnabled=false;
+    currentRole='staff';
+    currentSede=null;
+    setSyncBadge('Perfil no disponible · acceso limitado');
+  }else if(data){
+    currentRole=data.role==='admin'?'admin':'staff';
+    currentSede=data.sede||null;
+    cloudLoads={};
+    cloudSyncEnabled=true;
+  }else{
+    cloudSyncEnabled=false;
+    currentRole='staff';
+    currentSede=null;
+    setSyncBadge('Perfil no disponible · acceso limitado');
+  }
   applyRoleUI();
-  return true;
+  return !error&&!!data;
 }
 function showLogin(show){
   ebLoginModal.style.display=show?'flex':'none';
 }
 ebLoginForm.addEventListener('submit',async e=>{
   e.preventDefault();ebLoginError.textContent='';
-  const{error}=await sbClient.auth.signInWithPassword({
+  const client=await getSupabaseClient();
+  if(!client){ebLoginError.textContent='No hay conexión con el servicio de autenticación.';return;}
+  const{error}=await client.auth.signInWithPassword({
     email:ebEmail.value.trim(),password:ebPassword.value});
   if(error){ebLoginError.textContent=error.message;return;}
   showLogin(false);
-  await loadMyRole();await fetchCloudData();
+  if(await loadMyRole())await fetchCloudData();
 });
 btnLogout.onclick=async()=>{
-  await sbClient.auth.signOut();showLogin(true);
+  const client=await getSupabaseClient();
+  if(client)await client.auth.signOut();
+  cloudSyncEnabled=false;
+  cloudLoads={};
+  currentRole='staff';
+  currentSede=null;
+  showLogin(true);
+  applyRoleUI();
 };
 async function initAuthAndSync(){
   render();renderSales();renderInvoices();renderAccounts();
-  const{data:{session}}=await sbClient.auth.getSession();
+  const client=await getSupabaseClient();
+  if(!client)return;
+  const{data:{session}}=await client.auth.getSession();
   if(!session){showLogin(true);setSyncBadge('Modo local (sin sesión)');return;}
   showLogin(false);
-  await loadMyRole();await fetchCloudData();
+  if(await loadMyRole())await fetchCloudData();
 }
 
 // ===== RESPALDO Y RESTAURACIÓN JSON =====
@@ -1246,7 +1387,8 @@ jsonFileInput.addEventListener('change',async e=>{
     saveState();saveSalesLocal();saveInvoicesLocal();saveCashBases();saveAccountsLocal();saveAccountPaymentsLocal();
     syncOpeningBaseInput();
     render();renderSales();renderInvoices();renderAccounts();
-    const{data:{session}}=await sbClient.auth.getSession();
+    const client=await getSupabaseClient();
+    const session=client?(await client.auth.getSession()).data.session:null;
     if(session){
       setSyncBadge('Restaurando en nube...');
       for(const p of state.products)await upsertProductCloud(p);
