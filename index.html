@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Emilia's Boutique — Inventario, Ventas, Facturas, Separados y Fiados</title>
+<title>Emilia's Boutique</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
 <link rel="apple-touch-icon" href="./icon-192.png">
@@ -14,10 +14,12 @@
 :root{--bg:#121212;--panel:#1e1e1e;--panel-2:#262626;--gold:#d4af37;--gold-soft:rgba(212,175,55,.16);--text:#f5f5f5;--muted:#a3a3a3;--border:#333;--ok:#22c55e;--warn:#eab308;--low:#ef4444;--info:#38bdf8}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 20px;background:var(--panel);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10}
 .brand{display:flex;align-items:center;gap:12px}.brand img{width:40px;height:40px;border-radius:10px;border:1px solid var(--gold)}
 .brand h1{font-size:1.05rem;color:var(--gold)}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.action-menu{position:relative}.action-menu summary{list-style:none;width:40px;height:40px;display:grid;place-items:center;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);color:var(--text);cursor:pointer;font-size:1.15rem;font-weight:700}.action-menu summary::-webkit-details-marker{display:none}
+.action-menu-panel{position:absolute;right:0;top:46px;width:220px;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--panel);box-shadow:0 14px 40px rgba(0,0,0,.45);display:grid;gap:6px;z-index:30}.action-menu-panel button{width:100%;text-align:left}
 select,input,textarea,button{background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:.9rem;font-family:inherit}
 button{cursor:pointer}button.primary{background:var(--gold);color:#121212;border:none;font-weight:700}
 button.secondary{background:var(--gold-soft);color:var(--gold);border:1px solid rgba(212,175,55,.45);font-weight:600}
@@ -55,6 +57,25 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
 .sale-summary strong{color:var(--gold)}
 .check-row{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--muted)}
 .cart-item{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#171717;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-top:6px}
+@media(max-width:700px){
+  header{padding:10px 12px;gap:8px}
+  .brand{gap:8px}.brand img{width:38px;height:38px}.brand h1{font-size:1rem}
+  .controls{display:flex;flex-wrap:nowrap;gap:6px}.controls .status{max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #sedeFilter{max-width:118px}
+  #btnAdd{padding:8px 10px}.action-menu summary{width:38px;height:38px}
+  .tabs{max-width:none;margin:0;padding:7px 6px;display:grid!important;grid-template-columns:repeat(4,1fr);gap:3px}
+  .tab-btn{min-width:0;padding:9px 2px 10px;font-size:.72rem;text-align:center}
+  main{padding:10px 8px;gap:10px}.tab-panel{gap:10px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.card{min-height:92px;padding:11px}.card .val{font-size:1.25rem}
+  .toolbar{gap:8px}.toolbar input[type="search"]{min-width:0!important;width:100%}
+  .table-wrap{overflow-x:auto}
+}
+@media(max-width:430px){
+  .controls .status{max-width:120px;font-size:.72rem;padding:5px 8px}
+  #sedeFilter{width:112px;font-size:.78rem;padding:8px 6px}
+  #btnAdd{font-size:.78rem}
+  .tab-btn{font-size:.68rem}
+}
 </style>
 </head>
 <body>
@@ -70,24 +91,29 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
       <option value="santabarbara">Santa Bárbara, Antioquia</option>
     </select>
     <button class="primary" id="btnAdd">+ Referencia</button>
-    <button id="btnTransfer">Transferir</button>
     <button class="primary hidden" id="btnAddSale">+ Venta / Salida</button>
     <button class="secondary hidden" id="btnGeneralPayment">+ Abono general</button>
     <button class="primary hidden" id="btnAddInvoice">+ Factura</button>
-    <button id="btnImportCsv">Importar CSV</button>
-    <input id="csvFileInput" type="file" accept=".csv" class="hidden">
-    <button id="btnExport">CSV</button>
-    <button class="secondary" id="btnBackupJson">Respaldo JSON</button>
-    <button id="btnRestoreJson">Restaurar JSON</button>
-    <input id="jsonFileInput" type="file" accept=".json,application/json" class="hidden">
-    <button id="btnLogout">Salir</button>
+    <details class="action-menu" id="actionMenu">
+      <summary aria-label="Abrir menú de acciones">⋯</summary>
+      <div class="action-menu-panel">
+        <button id="btnTransfer">Transferir</button>
+        <button id="btnImportCsv">Importar CSV</button>
+        <input id="csvFileInput" type="file" accept=".csv" class="hidden">
+        <button id="btnExport">Exportar CSV</button>
+        <button class="secondary" id="btnBackupJson">Respaldo JSON</button>
+        <button id="btnRestoreJson">Restaurar JSON</button>
+        <input id="jsonFileInput" type="file" accept=".json,application/json" class="hidden">
+        <button id="btnLogout">Salir</button>
+      </div>
+    </details>
   </div>
 </header>
 <nav class="tabs">
   <button class="tab-btn active" id="tabInventoryBtn">Inventario</button>
-  <button class="tab-btn" id="tabSalesBtn">Ventas y Salidas</button>
-  <button class="tab-btn" id="tabInvoicesBtn">Facturas proveedores</button>
-  <button class="tab-btn" id="tabAccountsBtn">Separados y Fiados</button>
+  <button class="tab-btn" id="tabSalesBtn">Ventas</button>
+  <button class="tab-btn" id="tabInvoicesBtn">Facturas</button>
+  <button class="tab-btn" id="tabAccountsBtn">Separados</button>
 </nav>
 <main>
 <section id="tabInventory" class="tab-panel">
@@ -1434,6 +1460,11 @@ csvFileInput.addEventListener('change',async e=>{
 closeDate.value=todayStr();
 syncOpeningBaseInput();
 initAuthAndSync();
+document.querySelectorAll('.action-menu-panel button').forEach(button=>{
+  button.addEventListener('click',()=>{
+    document.getElementById('actionMenu').open=false;
+  });
+});
 </script>
 <script>
 if ("serviceWorker" in navigator) {
