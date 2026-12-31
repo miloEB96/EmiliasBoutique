@@ -135,7 +135,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
     </div>
   </section>
   <section class="table-wrap"><table>
-    <thead><tr><th>Referencia</th><th>Categoría</th><th>Andes</th><th>Santa Bárbara</th><th>Precio compra</th><th>Precio venta</th><th>Estado</th><th>Acciones</th></tr></thead>
+    <thead><tr><th>Referencia</th><th>Categoría</th><th class="stock-col-andes">Andes</th><th class="stock-col-sb">Santa Bárbara</th><th>Precio compra</th><th>Precio venta</th><th>Estado</th><th>Acciones</th></tr></thead>
     <tbody id="invBody"></tbody>
   </table></section>
 </section>
@@ -563,7 +563,10 @@ function render(){
   const sede=document.getElementById('sedeFilter').value;
   const q=document.getElementById('searchInput').value.trim().toLowerCase();
   const sf=document.getElementById('invStockFilter').value;
-  const lowItems=state.products.filter(p=>(+p.andes)+(+p.sb)<=4);
+  const lowItems=state.products.filter(p=>{
+    const stock=sede==='andes'?(+p.andes||0):sede==='santabarbara'?(+p.sb||0):(+p.andes||0)+(+p.sb||0);
+    return stock<=4;
+  });
   const banner=document.getElementById('invAlertBanner');
   if(lowItems.length){
     banner.classList.remove('hidden');
@@ -575,7 +578,7 @@ function render(){
   const filtered=state.products.filter(p=>{
     const matchText=(p.name+p.category+p.id).toLowerCase().includes(q);
     const siteStock=sede==='andes'?(+p.andes||0):sede==='santabarbara'?(+p.sb||0):(+p.andes||0)+(+p.sb||0);
-    const matchSede=sede==='all'||siteStock>0;
+    const matchSede=sede==='all'||siteStock>0||sf==='low';
     const isLow=siteStock<=4;
     const matchStock=sf==='all'||(sf==='low'&&isLow)||(sf==='ok'&&!isLow);
     return matchText&&matchSede&&matchStock;
@@ -592,12 +595,15 @@ function render(){
     <div class="card"><div class="label">Andes / Santa Bárbara</div><div class="val">${totalAndes} / ${totalSB}</div></div>
     <div class="card"><div class="label">Valor venta</div><div class="val">${fmtCOP(saleVal)}</div>${isAdmin()?`<small style="color:var(--muted)">Costo: ${fmtCOP(costVal)}</small>`:''}</div>
     <div class="card"><div class="label">${isAdmin()?'Margen bruto':'Stock bajo'}</div><div class="val">${isAdmin()?fmtCOP(saleVal-costVal):low}</div><small style="color:var(--muted)">Alertas stock bajo: ${low}</small></div>`;
+  document.querySelectorAll('.stock-col-andes').forEach(cell=>cell.classList.toggle('hidden',sede==='santabarbara'));
+  document.querySelectorAll('.stock-col-sb').forEach(cell=>cell.classList.toggle('hidden',sede==='andes'));
+  const visibleColumns=sede==='all'?8:7;
   document.getElementById('invBody').innerHTML=filtered.map(p=>{
     const total=(+p.andes||0)+(+p.sb||0);
     const siteStock=sede==='andes'?(+p.andes||0):sede==='santabarbara'?(+p.sb||0):total;
     const isLow=siteStock<=4;
     return `<tr><td><strong>${esc(p.name)}</strong><br><small style="color:var(--muted)">${esc(p.id)}</small></td>
-    <td>${esc(p.category)}</td><td>${p.andes}</td><td>${p.sb}</td>
+    <td>${esc(p.category)}</td><td class="stock-col-andes ${sede==='santabarbara'?'hidden':''}">${p.andes}</td><td class="stock-col-sb ${sede==='andes'?'hidden':''}">${p.sb}</td>
     <td>${isAdmin()?fmtCOP(p.cost_price):'—'}</td><td>${fmtCOP(p.price)}</td>
     <td><span class="badge ${isLow?'low':'ok'}">${isLow?'Reponer':'OK'}</span></td>
     <td style="white-space:nowrap">
@@ -606,7 +612,7 @@ function render(){
       <button class="qty-btn" onclick="adjust('${p.id}',1)">+</button>
       ${isAdmin()?`<button class="qty-btn" onclick="openEditProduct('${p.id}')">Editar</button>
       <button class="danger del-btn" onclick="removeProduct('${p.id}')">Eliminar</button>`:''}
-    </td></tr>`}).join('')||`<tr><td colspan="8" style="text-align:center;color:var(--muted)">No hay referencias para el filtro.</td></tr>`;
+    </td></tr>`}).join('')||`<tr><td colspan="${visibleColumns}" style="text-align:center;color:var(--muted)">No hay referencias para el filtro.</td></tr>`;
   document.getElementById('historySummary').textContent='Movimientos registrados: '+state.moves;
 }
 document.getElementById('btnFilterLowStock').onclick=()=>{document.getElementById('invStockFilter').value='low';render();};
