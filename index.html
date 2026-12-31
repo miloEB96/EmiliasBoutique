@@ -243,6 +243,18 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
   <div class="dialog-actions"><button type="button" onclick="editDialog.close()">Cancelar</button><button class="primary">Guardar cambios</button></div>
 </form></dialog>
 
+<dialog id="inventoryHistoryDialog" style="width:min(700px,94vw)">
+  <h3 style="color:var(--gold)">Historial de movimientos</h3>
+  <p id="inventoryHistoryTitle" style="font-size:.88rem;color:var(--muted);margin-top:4px"></p>
+  <div class="table-wrap" style="margin-top:12px;max-height:380px;overflow-y:auto">
+    <table>
+      <thead><tr><th>Fecha</th><th>Tipo</th><th>Cambios</th><th>Usuario</th></tr></thead>
+      <tbody id="inventoryHistoryBody"></tbody>
+    </table>
+  </div>
+  <div class="dialog-actions"><button type="button" onclick="inventoryHistoryDialog.close()">Cerrar</button></div>
+</dialog>
+
 <dialog id="transferDialog"><h3 style="color:var(--gold)">Transferencia entre sedes</h3>
 <form id="transferForm" class="form-grid">
   <select name="productId" id="transferProduct"></select>
@@ -414,7 +426,8 @@ async function getSupabaseClient() {
 <script>
 const STORAGE_KEY='emilias_boutique_inv_v1', SALES_STORAGE_KEY='emilias_boutique_sales_v1',
 INV_STORAGE_KEY='emilias_boutique_invoices_v1', CLOSE_BASE_KEY='emilias_boutique_cash_base_v1',
-ACCOUNTS_KEY='emilias_boutique_accounts_v1', ACCOUNTS_PAYMENTS_KEY='emilias_boutique_account_payments_v1';
+ACCOUNTS_KEY='emilias_boutique_accounts_v1', ACCOUNTS_PAYMENTS_KEY='emilias_boutique_account_payments_v1',
+INVENTORY_HISTORY_KEY='emilias_boutique_inventory_history_v1';
 let activeTab='inventory', currentRole='staff', currentSede=null, saleCart=[], activeHistoryAccountId=null;
 let salesPage=1, salesSearchTimer;
 const SALES_PAGE_SIZE=100;
@@ -429,16 +442,67 @@ let state=loadJSON(STORAGE_KEY,{products:SEED,moves:0});
 let sales=loadJSON(SALES_STORAGE_KEY,[]), invoices=loadJSON(INV_STORAGE_KEY,[]),
 cashBases=loadJSON(CLOSE_BASE_KEY,{}), customerAccounts=loadJSON(ACCOUNTS_KEY,[]),
 customerPayments=loadJSON(ACCOUNTS_PAYMENTS_KEY,[]);
+let inventoryHistory=loadJSON(INVENTORY_HISTORY_KEY,[]);
 function saveState(){localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}
 function saveSalesLocal(){localStorage.setItem(SALES_STORAGE_KEY,JSON.stringify(sales))}
 function saveInvoicesLocal(){localStorage.setItem(INV_STORAGE_KEY,JSON.stringify(invoices))}
 function saveCashBases(){localStorage.setItem(CLOSE_BASE_KEY,JSON.stringify(cashBases))}
 function saveAccountsLocal(){localStorage.setItem(ACCOUNTS_KEY,JSON.stringify(customerAccounts))}
 function saveAccountPaymentsLocal(){localStorage.setItem(ACCOUNTS_PAYMENTS_KEY,JSON.stringify(customerPayments))}
+function saveInventoryHistory(){localStorage.setItem(INVENTORY_HISTORY_KEY,JSON.stringify(inventoryHistory))}
 function fmtCOP(n){return new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(Number(n)||0)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function setSyncBadge(t){document.getElementById('syncStatus').textContent=t}
 function todayStr(){return new Date().toISOString().slice(0,10)}
+
+function recordInventoryEvent(productId, productName, type, before, after, sede='', detail=''){
+  const now=new Date();
+  inventoryHistory.unshift({
+    id:'HIS-'+now.getTime()+'-'+Math.random().toString(36).slice(2,7),
+    product_id:productId,
+    product_name:productName,
+    type,
+    before,
+    after,
+    sede,
+    detail,
+    timestamp:now.toISOString(),
+    actor:isAdmin()?'Admin':(currentSede||currentRole||'Usuario')
+  });
+  if(inventoryHistory.length>1000)inventoryHistory=inventoryHistory.slice(0,1000);
+  saveInventoryHistory();
+  state.moves=(+state.moves||0)+1;
+}
+
+function describeInventoryChange(before,after){
+  if(!before||!after)return 'Cambio registrado';
+  const changes=[];
+  if(before.andes!==after.andes)changes.push(`Andes: ${before.andes} → ${after.andes}`);
+  if(before.sb!==after.sb)changes.push(`Santa Bárbara: ${before.sb} → ${after.sb}`);
+  if(before.cost_price!==after.cost_price)changes.push(`Compra: ${fmtCOP(before.cost_price)} → ${fmtCOP(after.cost_price)}`);
+  if(before.price!==after.price)changes.push(`Venta: ${fmtCOP(before.price)} → ${fmtCOP(after.price)}`);
+  if(before.name!==after.name)changes.push(`Nombre: ${esc(before.name)} → ${esc(after.name)}`);
+  if(before.category!==after.category)changes.push(`Categoría: ${esc(before.category)} → ${esc(after.category)}`);
+  return changes.length?changes.join('<br>'):'Sin cambios';
+}
+
+function openInventoryHistory(id){
+  const p=state.products.find(x=>x.id===id);
+  if(!p)return;
+  const events=inventoryHistory.filter(e=>e.product_id===id);
+  document.getElementById('inventoryHistoryTitle').textContent=`${p.name} · ${p.id} · ${events.length} movimiento(s)`;
+  document.getElementById('inventoryHistoryBody').innerHTML=events.length?events.map(e=>{
+    const date=new Date(e.timestamp);
+    const dateText=Number.isNaN(date.getTime())?String(e.timestamp||''):date.toLocaleString('es-CO');
+    return `<tr>
+      <td>${esc(dateText)}</td>
+      <td><strong>${esc(e.type)}</strong>${e.sede?`<br><small style="color:var(--muted)">${esc(e.sede)}</small>`:''}</td>
+      <td>${e.detail?esc(e.detail):describeInventoryChange(e.before,e.after)}</td>
+      <td>${esc(e.actor||'Usuario')}</td>
+    </tr>`;
+  }).join(''):`<tr><td colspan="4" style="text-align:center;color:var(--muted)">No hay movimientos registrados para esta referencia.</td></tr>`;
+  inventoryHistoryDialog.showModal();
+}
 
 function switchTab(tab){
   activeTab=tab;
@@ -516,6 +580,7 @@ function render(){
     <td>${isAdmin()?fmtCOP(p.cost_price):'—'}</td><td>${fmtCOP(p.price)}</td>
     <td><span class="badge ${isLow?'low':'ok'}">${isLow?'Reponer':'OK'}</span></td>
     <td style="white-space:nowrap">
+      <button class="qty-btn" onclick="openInventoryHistory('${p.id}')">Historial</button>
       <button class="qty-btn" onclick="adjust('${p.id}',-1)">-</button>
       <button class="qty-btn" onclick="adjust('${p.id}',1)">+</button>
       ${isAdmin()?`<button class="qty-btn" onclick="openEditProduct('${p.id}')">Editar</button>
@@ -529,14 +594,20 @@ async function adjust(id,delta){
   const sede=document.getElementById('sedeFilter').value;
   const key=sede==='santabarbara'?'sb':'andes';
   const p=state.products.find(x=>x.id===id); if(!p)return;
-  p[key]=Math.max(0,(+p[key]||0)+delta); state.moves++; saveState(); render();
+  const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+  p[key]=Math.max(0,(+p[key]||0)+delta);
+  const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+  recordInventoryEvent(id,p.name,delta>0?'Ajuste de entrada':'Ajuste de salida',before,after,sede==='santabarbara'?'Santa Bárbara':'Andes');
+  saveState(); render();
   await upsertProductCloud(p);
 }
 async function removeProduct(id){
   if(!isAdmin())return alert('Solo admin puede eliminar.');
   const p=state.products.find(x=>x.id===id);
   if(!p||!confirm(`¿Eliminar "${p.name}"?`))return;
-  state.products=state.products.filter(x=>x.id!==id); state.moves++;
+  const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+  recordInventoryEvent(id,p.name,'Referencia eliminada',before,null,'','Referencia retirada del inventario');
+  state.products=state.products.filter(x=>x.id!==id);
   saveState(); render(); await deleteProductCloud(id);
 }
 function openEditProduct(id){
@@ -552,15 +623,21 @@ document.getElementById('addForm').addEventListener('submit',async e=>{
   e.preventDefault(); const fd=new FormData(e.target);
   const p={id:'EB-'+Date.now().toString().slice(-6),name:fd.get('name').trim(),category:fd.get('category').trim(),
     andes:+fd.get('andes')||0,sb:+fd.get('sb')||0,cost_price:+fd.get('cost_price')||0,price:+fd.get('price')||0};
-  state.products.unshift(p); state.moves++; saveState(); addDialog.close(); e.target.reset(); render();
+  recordInventoryEvent(p.id,p.name,'Referencia creada',null,
+    {name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price},
+    '','Referencia agregada al inventario');
+  state.products.unshift(p); saveState(); addDialog.close(); e.target.reset(); render();
   await upsertProductCloud(p);
 });
 document.getElementById('editForm').addEventListener('submit',async e=>{
   e.preventDefault(); const fd=new FormData(e.target);
   const p=state.products.find(x=>x.id===fd.get('id')); if(!p)return;
+  const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
   Object.assign(p,{name:fd.get('name').trim(),category:fd.get('category').trim(),
     andes:+fd.get('andes')||0,sb:+fd.get('sb')||0,cost_price:+fd.get('cost_price')||0,price:+fd.get('price')||0});
-  state.moves++; saveState(); editDialog.close(); render(); await upsertProductCloud(p);
+  const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+  recordInventoryEvent(p.id,p.name,'Referencia editada',before,after);
+  saveState(); editDialog.close(); render(); await upsertProductCloud(p);
 });
 document.getElementById('btnTransfer').onclick=()=>{
   transferProduct.innerHTML=state.products.map(p=>`<option value="${p.id}">${esc(p.name)} (Andes:${p.andes} SB:${p.sb})</option>`).join('');
@@ -570,9 +647,14 @@ document.getElementById('transferForm').addEventListener('submit',async e=>{
   e.preventDefault(); const fd=new FormData(e.target);
   const p=state.products.find(x=>x.id===fd.get('productId')); const qty=+fd.get('qty')||0;
   if(!p||qty<1)return;
-  if(fd.get('direction')==='andes_to_sb'){if(p.andes<qty)return alert('No hay stock en Andes.');p.andes-=qty;p.sb+=qty;}
+  const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+  const direction=fd.get('direction');
+  if(direction==='andes_to_sb'){if(p.andes<qty)return alert('No hay stock en Andes.');p.andes-=qty;p.sb+=qty;}
   else{if(p.sb<qty)return alert('No hay stock en Santa Bárbara.');p.sb-=qty;p.andes+=qty;}
-  state.moves++; saveState(); transferDialog.close(); render(); await upsertProductCloud(p);
+  const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+  recordInventoryEvent(p.id,p.name,'Transferencia',before,after,
+    direction==='andes_to_sb'?'Andes → Santa Bárbara':'Santa Bárbara → Andes',`Cantidad: ${qty}`);
+  saveState(); transferDialog.close(); render(); await upsertProductCloud(p);
 });
 </script>
 <script>
@@ -712,7 +794,14 @@ async function removeSale(id){
   const s=sales.find(x=>x.id===id); if(!s||!confirm(`¿Eliminar "${s.product_name}"?`))return;
   if(!isExitRecord(s)&&s.product_id!=='CARTERA'&&confirm('¿Devolver unidades al inventario?')){
     const p=state.products.find(x=>x.id===s.product_id);
-    if(p){const k=s.sede==='Santa Bárbara'?'sb':'andes';p[k]=(+p[k]||0)+(+s.qty||0);saveState();render();await upsertProductCloud(p);}
+    if(p){
+      const k=s.sede==='Santa Bárbara'?'sb':'andes';
+      const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+      p[k]=(+p[k]||0)+(+s.qty||0);
+      const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+      recordInventoryEvent(p.id,p.name,'Devolución por eliminación',before,after,s.sede,`Cantidad devuelta: ${s.qty||0}`);
+      saveState();render();await upsertProductCloud(p);
+    }
   }
   sales=sales.filter(x=>x.id!==id); saveSalesLocal(); renderSales(); await deleteSaleCloud(id);
 }
@@ -798,7 +887,11 @@ saleForm.addEventListener('submit',async e=>{
   const touched=[];
   for(const it of items){
     const p=state.products.find(x=>x.id===it.id);
-    p[key]-=it.qty;state.moves++;touched.push(p);
+    const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+    p[key]-=it.qty;
+    const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+    recordInventoryEvent(p.id,p.name,'Venta',before,after,sede,`Cantidad vendida: ${it.qty}`);
+    touched.push(p);
   }
   saveState();render();
   for(const p of touched)await upsertProductCloud(p);
@@ -1145,7 +1238,14 @@ async function cancelAccount(id){
   const qty=a?.qty||1;
   if(!a||!confirm(`¿Cancelar ${a.tipo} de ${a.cliente}? Vuelven ${qty} unidad(es) al inventario.`))return;
   const p=state.products.find(x=>x.id===a.product_id);
-  if(p){const k=a.sede==='Santa Bárbara'?'sb':'andes';p[k]=(+p[k]||0)+qty;saveState();render();await upsertProductCloud(p);}
+  if(p){
+    const k=a.sede==='Santa Bárbara'?'sb':'andes';
+    const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+    p[k]=(+p[k]||0)+qty;
+    const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+    recordInventoryEvent(p.id,p.name,'Devolución por cancelación',before,after,a.sede,`Cantidad devuelta: ${qty}`);
+    saveState();render();await upsertProductCloud(p);
+  }
   a.estado='Cancelado';saveAccountsLocal();renderAccounts();await syncAccountCloud(a);
 }
 function fillAccountProducts(){
@@ -1178,7 +1278,12 @@ accountForm.addEventListener('submit',async e=>{
   if(abono>total)return alert('El abono supera el total.');
   const key=sede==='Santa Bárbara'?'sb':'andes';
   if((+p[key]||0)<qty)return alert(`No hay stock suficiente (${qty}) en ${sede}`);
-  p[key]-=qty;saveState();render();await upsertProductCloud(p);
+  const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+  p[key]-=qty;
+  const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
+  recordInventoryEvent(p.id,p.name,tipo==='separado'?'Separado':'Fiado',before,after,sede,
+    `Clienta: ${accCliente.value.trim()} · Cantidad: ${qty}`);
+  saveState();render();await upsertProductCloud(p);
   let limite=null;
   if(tipo==='separado'){const d=new Date();d.setMonth(d.getMonth()+2);limite=d.toISOString().slice(0,10);}
   const acc={id:(tipo==='separado'?'SEP-':'FIA-')+Date.now().toString().slice(-6),
@@ -1371,7 +1476,8 @@ btnBackupJson.onclick=()=>{
       invoices:isAdmin()?invoices:[],
       cashBases,
       customerAccounts,
-      customerPayments
+      customerPayments,
+      inventoryHistory
     }
   };
   const a=document.createElement('a');
@@ -1393,6 +1499,7 @@ jsonFileInput.addEventListener('change',async e=>{
     const nextCashBases=src.cashBases&&typeof src.cashBases==='object'?src.cashBases:{};
     const nextAccounts=Array.isArray(src.customerAccounts)?src.customerAccounts:[];
     const nextPayments=Array.isArray(src.customerPayments)?src.customerPayments:[];
+    const nextInventoryHistory=Array.isArray(src.inventoryHistory)?src.inventoryHistory:[];
     const ok=confirm(
       `¿Restaurar respaldo de ${file.name}?\n`+
       `• Referencias: ${nextProducts.length}\n`+
@@ -1409,7 +1516,8 @@ jsonFileInput.addEventListener('change',async e=>{
     cashBases=nextCashBases;
     customerAccounts=nextAccounts;
     customerPayments=nextPayments;
-    saveState();saveSalesLocal();saveInvoicesLocal();saveCashBases();saveAccountsLocal();saveAccountPaymentsLocal();
+    inventoryHistory=nextInventoryHistory;
+    saveState();saveSalesLocal();saveInvoicesLocal();saveCashBases();saveAccountsLocal();saveAccountPaymentsLocal();saveInventoryHistory();
     syncOpeningBaseInput();
     render();renderSales();renderInvoices();renderAccounts();
     const client=await getSupabaseClient();
