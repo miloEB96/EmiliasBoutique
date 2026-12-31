@@ -16,7 +16,7 @@
 body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
 header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 20px;background:var(--panel);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10}
 .brand{display:flex;align-items:center;gap:12px}.brand img{width:40px;height:40px;border-radius:10px;border:1px solid var(--gold)}
-.brand h1{font-size:1.05rem;color:var(--gold)}.brand small{color:var(--muted);display:block;font-size:.78rem}
+.brand h1{font-size:1.05rem;color:var(--gold)}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 select,input,textarea,button{background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:.9rem;font-family:inherit}
 button{cursor:pointer}button.primary{background:var(--gold);color:#121212;border:none;font-weight:700}
@@ -61,7 +61,6 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
 <header>
   <div class="brand"><img src="./icon.svg" alt="EB"><div>
     <h1>Emilia's Boutique</h1>
-    <small>Inventario, Ventas, Facturas, Separados y Fiados · Andes y Santa Bárbara</small>
   </div></div>
   <div class="controls">
     <span id="syncStatus" class="status">Modo local</span>
