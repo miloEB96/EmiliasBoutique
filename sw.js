@@ -1,4 +1,4 @@
-const CACHE_NAME = 'emilias-boutique-v4';
+const CACHE_NAME = 'emilias-boutique-v5';
 const STATIC_ASSETS = [
   './',
   './index.html',
