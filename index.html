@@ -120,6 +120,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
   <div id="invAlertBanner" class="alert-banner hidden">
     <span id="invAlertText"></span>
     <button type="button" class="danger" id="btnFilterLowStock">Ver stock bajo</button>
+    <button type="button" class="secondary hidden" id="btnShareLowStock">Preparar WhatsApp</button>
   </div>
   <section class="kpis" id="kpiGrid"></section>
   <section class="toolbar">
@@ -570,6 +571,7 @@ function render(){
   }else{
     banner.classList.add('hidden');
   }
+  document.getElementById('btnShareLowStock').classList.toggle('hidden',!isAdmin()||!lowItems.length);
   const filtered=state.products.filter(p=>{
     const matchText=(p.name+p.category+p.id).toLowerCase().includes(q);
     const isLow=(+p.andes)+(+p.sb)<=4;
@@ -604,6 +606,19 @@ function render(){
   document.getElementById('historySummary').textContent='Movimientos registrados: '+state.moves;
 }
 document.getElementById('btnFilterLowStock').onclick=()=>{document.getElementById('invStockFilter').value='low';render();};
+document.getElementById('btnShareLowStock').onclick=()=>{
+  const lowItems=state.products.filter(product=>(+product.andes||0)+(+product.sb||0)<=4);
+  if(!lowItems.length)return alert('No hay referencias con stock bajo.');
+  const lines=lowItems.map(product=>
+    `• ${product.name} (${product.id}) — Andes: ${+product.andes||0}, Santa Bárbara: ${+product.sb||0}`
+  );
+  const message=
+    `Hola 👋 Aviso de inventario de Emilia's Boutique\n\n`+
+    `Hay ${lowItems.length} referencia(s) con stock bajo (4 unidades o menos):\n`+
+    `${lines.join('\n')}\n\n`+
+    `Cuando tengas oportunidad, revisa estas referencias para planear la reposición. 💛`;
+  window.open(`https://wa.me/?text=${encodeURIComponent(message)}`,'_blank','noopener');
+};
 document.getElementById('invStockFilter').addEventListener('change',render);
 async function adjust(id,delta){
   const sede=document.getElementById('sedeFilter').value;
