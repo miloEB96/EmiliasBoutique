@@ -352,11 +352,15 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
   </div>
   <input id="accCliente" required placeholder="Nombre de la clienta">
   <input id="accCelular" placeholder="Celular / WhatsApp (ej. 3001234567)">
-  <select id="accProduct"></select>
   <div class="price-bar">
+    <div class="price-field"><label>Artículo</label><select id="accProduct"></select></div>
     <div class="price-field"><label>Cantidad</label><input id="accQty" type="number" min="1" value="1" required></div>
-    <div class="price-field"><label>Precio unit. (COP)</label><input id="accPrecio" type="number" min="0" step="1000"></div>
   </div>
+  <div class="price-bar">
+    <div class="price-field"><label>Precio unit. (COP)</label><input id="accPrecio" type="number" min="0" step="1000"></div>
+    <div class="price-field"><label></label><button type="button" class="secondary" id="btnAddAccountItem">Agregar artículo</button></div>
+  </div>
+  <div id="accountCartList" class="form-grid"></div>
   <div class="price-bar">
     <div class="price-field"><label>Descuento (COP)</label><input id="accDescuento" type="number" min="0" step="1000" value="0"></div>
     <div class="price-field"><label>Total (COP)</label><input id="accTotal" type="number" min="0" step="1000" readonly></div>
@@ -368,6 +372,15 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
   <input id="accNotas" placeholder="Nota: talla, color, acuerdo...">
   <div class="dialog-actions"><button type="button" onclick="accountDialog.close()">Cancelar</button><button class="primary">Guardar</button></div>
 </form></dialog>
+
+<dialog id="accountPhoneDialog">
+  <h3 style="color:var(--gold)">Actualizar teléfono</h3>
+  <p id="accountPhoneLabel" style="color:var(--muted);font-size:.88rem;margin-top:6px"></p>
+  <form id="accountPhoneForm" class="form-grid">
+    <input id="accountPhoneInput" type="tel" inputmode="tel" placeholder="Celular / WhatsApp">
+    <div class="dialog-actions"><button type="button" onclick="accountPhoneDialog.close()">Cancelar</button><button class="primary">Guardar teléfono</button></div>
+  </form>
+</dialog>
 
 <dialog id="accountHistoryDialog" style="width:min(620px,94vw)">
   <h3 style="color:var(--gold)">Historial de abonos</h3>
@@ -429,7 +442,8 @@ const STORAGE_KEY='emilias_boutique_inv_v1', SALES_STORAGE_KEY='emilias_boutique
 INV_STORAGE_KEY='emilias_boutique_invoices_v1', CLOSE_BASE_KEY='emilias_boutique_cash_base_v1',
 ACCOUNTS_KEY='emilias_boutique_accounts_v1', ACCOUNTS_PAYMENTS_KEY='emilias_boutique_account_payments_v1',
 INVENTORY_HISTORY_KEY='emilias_boutique_inventory_history_v1';
-let activeTab='inventory', currentRole='staff', currentSede=null, saleCart=[], activeHistoryAccountId=null;
+let activeTab='inventory', currentRole='staff', currentSede=null, saleCart=[], accountCart=[],
+activeHistoryAccountId=null, activePhoneAccountId=null;
 let salesPage=1, salesSearchTimer;
 const SALES_PAGE_SIZE=100;
 let cloudSyncEnabled=false, cloudLoads={};
@@ -1158,13 +1172,34 @@ function accountStatus(a){
   if(a.tipo==='separado'&&a.fecha_limite&&a.fecha_limite<todayStr())return'Vencido';
   return'Activo';
 }
+function accountItems(a){
+  if(Array.isArray(a.items)&&a.items.length)return a.items;
+  const marker=String(a.notas||'').match(/\n?\[\[items-v1:([^\]]+)\]\]$/);
+  if(marker){
+    try{
+      const items=JSON.parse(decodeURIComponent(marker[1]));
+      if(Array.isArray(items)&&items.length)return items;
+    }catch(error){console.warn('No se pudieron leer los artículos del separado:',error.message)}
+  }
+  return a.product_id? [{product_id:a.product_id,product_name:a.product_name,qty:a.qty||1,unit_price:null}]:[];
+}
+function accountNotes(a){
+  return String(a.notas||'').replace(/\n?\[\[items-v1:[^\]]+\]\]$/,'').trim();
+}
+function packAccountNotes(notes,items){
+  const marker=`[[items-v1:${encodeURIComponent(JSON.stringify(items))}]]`;
+  return [String(notes||'').trim(),marker].filter(Boolean).join('\n');
+}
+function formatAccountItems(a){
+  return accountItems(a).map(item=>`${item.product_name||item.name||'Artículo'}${(+item.qty||1)>1?` ×${+item.qty||1}`:''}`).join(', ');
+}
 function sendAccountReminder(id){
   const a=customerAccounts.find(x=>x.id===id);if(!a)return;
   const saldo=accountBalance(a);
   const phone=String(a.celular||'').replace(/\D/g,'');
   const tipoTxt=a.tipo==='separado'?'separado':'fiado';
   const venceTxt=a.tipo==='separado'&&a.fecha_limite?` (vencimiento: ${a.fecha_limite})`:'';
-  const msg=encodeURIComponent(`Hola ${a.cliente}, te saludamos de Emilia's Boutique (${a.sede}). Te recordamos tu ${tipoTxt} de ${a.product_name}${venceTxt}. Saldo pendiente: ${fmtCOP(saldo)}.`);
+  const msg=encodeURIComponent(`Hola ${a.cliente}, te saludamos de Emilia's Boutique (${a.sede}). Te recordamos tu ${tipoTxt} de ${formatAccountItems(a)}${venceTxt}. Saldo pendiente: ${fmtCOP(saldo)}.`);
   const url=phone?`https://wa.me/57${phone.startsWith('57')?phone.slice(2):phone}?text=${msg}`:`https://wa.me/?text=${msg}`;
   window.open(url,'_blank','noopener');
 }
@@ -1176,7 +1211,7 @@ function getAccountPayments(accountId){
 async function openAccountHistory(id){
   const a=customerAccounts.find(x=>x.id===id);if(!a)return;
   activeHistoryAccountId=id;
-  histAccTitle.textContent=`${a.cliente} · ${a.tipo} · ${a.product_name} (${a.sede})${a.celular?' · '+a.celular:''}`;
+  histAccTitle.textContent=`${a.cliente} · ${a.tipo} · ${formatAccountItems(a)} (${a.sede})${a.celular?' · '+a.celular:''}`;
   histAccSummary.innerHTML=`<span>Total: <strong>${fmtCOP(a.total)}</strong></span><span>Abonado: <strong style="color:#86efac">${fmtCOP(a.abonado)}</strong></span><span>Saldo: <strong style="color:${accountBalance(a)>0?'#fde047':'#86efac'}">${fmtCOP(accountBalance(a))}</strong></span>`;
   const renderRows=()=>{
     const list=getAccountPayments(id);
@@ -1207,7 +1242,7 @@ btnSendHistWa.onclick=()=>{
   const lines=list.length?list.map(p=>`- ${p.payment_date}: ${fmtCOP(p.amount)} (${p.payment_method})`):['- Sin abonos detallados'];
   const msg=encodeURIComponent(
     `Hola ${a.cliente}, este es tu extracto de Emilia's Boutique (${a.sede}):\n`+
-    `Artículo: ${a.product_name}\nTotal: ${fmtCOP(a.total)}\nAbonado: ${fmtCOP(a.abonado)}\nSaldo pendiente: ${fmtCOP(accountBalance(a))}\n\n`+
+    `Artículos: ${formatAccountItems(a)}\nTotal: ${fmtCOP(a.total)}\nAbonado: ${fmtCOP(a.abonado)}\nSaldo pendiente: ${fmtCOP(accountBalance(a))}\n\n`+
     `Historial de abonos:\n${lines.join('\n')}`
   );
   const url=phone?`https://wa.me/57${phone.startsWith('57')?phone.slice(2):phone}?text=${msg}`:`https://wa.me/?text=${msg}`;
@@ -1221,7 +1256,7 @@ async function syncAccountCloud(acc){
     product_id:acc.product_id,product_name:acc.product_name,qty:acc.qty||1,
     total:acc.total,abonado:acc.abonado,estado:accountStatus(acc),
     fecha_inicio:acc.fecha_inicio,fecha_limite:acc.fecha_limite,
-    extension_autorizada:!!acc.extension_autorizada,notas:acc.notas,
+    extension_autorizada:!!acc.extension_autorizada,notas:packAccountNotes(accountNotes(acc),accountItems(acc)),
     updated_at:new Date().toISOString()},{onConflict:'id'});
   if(error)console.warn(error.message);
 }
@@ -1247,7 +1282,7 @@ function renderAccounts(){
     const st=accountStatus(a);
     const matchType=type==='all'||a.tipo===type||(type==='fiado'&&a.tipo==='credito');
     const matchStatus=sf==='all'||st===sf;
-    const matchText=((a.cliente||'')+(a.celular||'')+(a.product_name||'')).toLowerCase().includes(q);
+    const matchText=((a.cliente||'')+(a.celular||'')+formatAccountItems(a)).toLowerCase().includes(q);
     return matchType&&matchStatus&&matchText;
   });
   const saldo=customerAccounts.filter(a=>['Activo','Vencido'].includes(accountStatus(a)))
@@ -1261,9 +1296,9 @@ function renderAccounts(){
     const st=accountStatus(a), dueState=accountDueState(a);
     const badgeLabel=dueState==='today'?'Vence hoy':st;
     const badgeClass=st==='Pagado'?'ok':(st==='Vencido'||st==='Cancelado')?'low':(dueState==='today'?'warn':'info');
-    return`<tr><td><strong>${esc(a.cliente)}</strong><br><small style="color:var(--muted)">${esc(a.celular||'')}</small></td>
+    return`<tr><td><strong>${esc(a.cliente)}</strong><br><small style="color:var(--muted)">${esc(a.celular||'Sin teléfono')}</small></td>
     <td><span class="badge info">${esc(a.tipo)}</span></td>
-    <td>${esc(a.product_name)}${(a.qty||1)>1?` ×${a.qty}`:''}<br><small style="color:var(--muted)">${esc(a.notas||'')}</small></td>
+    <td>${esc(formatAccountItems(a))}<br><small style="color:var(--muted)">${esc(accountNotes(a))}</small></td>
     <td>${esc(a.sede)}</td><td>${fmtCOP(a.total)}</td>
     <td style="color:#86efac">${fmtCOP(a.abonado)}</td>
     <td><strong>${fmtCOP(accountBalance(a))}</strong></td>
@@ -1271,19 +1306,40 @@ function renderAccounts(){
     <td><span class="badge ${badgeClass}">${badgeLabel}</span></td>
     <td style="white-space:nowrap">
       ${accountBalance(a)>0&&st!=='Cancelado'?`<button class="secondary qty-btn" onclick="payAccount('${a.id}')">Abonar</button><button class="qty-btn" onclick="sendAccountReminder('${a.id}')">WhatsApp</button>`:''}
+      <button class="qty-btn" onclick="editAccountPhone('${a.id}')">Teléfono</button>
       <button class="qty-btn" onclick="openAccountHistory('${a.id}')">Historial</button>
       ${a.tipo==='separado'&&isAdmin()&&accountBalance(a)>0?`<button class="qty-btn" onclick="extendAccount('${a.id}')">Extender</button>`:''}
       ${isAdmin()&&st!=='Cancelado'?`<button class="danger del-btn" onclick="cancelAccount('${a.id}')">Cancelar</button>`:''}
     </td></tr>`}).join('')
     :`<tr><td colspan="10" style="text-align:center;color:var(--muted)">No hay separados ni fiados.</td></tr>`;
 }
+function editAccountPhone(id){
+  const account=customerAccounts.find(item=>item.id===id);
+  if(!account)return;
+  activePhoneAccountId=id;
+  accountPhoneLabel.textContent=`Número de WhatsApp de ${account.cliente}`;
+  accountPhoneInput.value=account.celular||'';
+  accountPhoneDialog.showModal();
+}
+accountPhoneForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const account=customerAccounts.find(item=>item.id===activePhoneAccountId);
+  if(!account)return;
+  const phone=accountPhoneInput.value.trim();
+  if(phone&&!/^[+()\d\s-]{7,20}$/.test(phone))return alert('Ingresa un número válido (7 a 20 caracteres).');
+  account.celular=phone;
+  saveAccountsLocal();
+  renderAccounts();
+  accountPhoneDialog.close();
+  await syncAccountCloud(account);
+});
 document.getElementById('btnFilterOverdueAccounts').onclick=()=>{
   accountsStatusFilter.value='Vencido';renderAccounts();
 };
 async function registerAccountIncome(acc,amount,method){
   if(amount<=0)return;
   const rec={id:'CAR-'+Date.now().toString().slice(-6),product_id:'CARTERA',
-    product_name:`Abono ${acc.tipo}: ${acc.cliente} - ${acc.product_name}`,
+    product_name:`Abono ${acc.tipo}: ${acc.cliente} - ${formatAccountItems(acc)}`,
     sede:acc.sede,qty:acc.qty||1,unit_cost:0,unit_price:amount,total_sale:amount,profit:0,
     payment_method:method,sale_date:todayStr(),notes:'Saldo restante '+fmtCOP(accountBalance(acc))};
   sales.unshift(rec);saveSalesLocal();await upsertSaleCloud(rec);
@@ -1319,31 +1375,59 @@ async function cancelAccount(id){
   const a=customerAccounts.find(x=>x.id===id);
   const qty=a?.qty||1;
   if(!a||!confirm(`¿Cancelar ${a.tipo} de ${a.cliente}? Vuelven ${qty} unidad(es) al inventario.`))return;
-  const p=state.products.find(x=>x.id===a.product_id);
-  if(p){
-    const k=a.sede==='Santa Bárbara'?'sb':'andes';
+  const returned=[];
+  for(const item of accountItems(a)){
+    const p=state.products.find(x=>x.id===item.product_id);
+    if(!p)continue;
+    const itemQty=Math.max(1,+item.qty||1),k=a.sede==='Santa Bárbara'?'sb':'andes';
     const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
-    p[k]=(+p[k]||0)+qty;
+    p[k]=(+p[k]||0)+itemQty;
     const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
-    recordInventoryEvent(p.id,p.name,'Devolución por cancelación',before,after,a.sede,`Cantidad devuelta: ${qty}`);
-    saveState();render();await upsertProductCloud(p);
+    recordInventoryEvent(p.id,p.name,'Devolución por cancelación',before,after,a.sede,`Cantidad devuelta: ${itemQty}`);
+    returned.push(p);
   }
+  if(returned.length){saveState();render();for(const product of returned)await upsertProductCloud(product)}
   a.estado='Cancelado';saveAccountsLocal();renderAccounts();await syncAccountCloud(a);
 }
 function fillAccountProducts(){
   accProduct.innerHTML=state.products.map(p=>`<option value="${p.id}">${esc(p.name)} (Andes:${p.andes} SB:${p.sb})</option>`).join('');
   const p=state.products.find(x=>x.id===accProduct.value);
-  accQty.value=1;
-  if(p){accPrecio.value=p.price;accDescuento.value=0;calcAcc();}
+  accountCart=[];renderAccountCart();
+  accQty.value=1;accDescuento.value=0;
+  if(p)accPrecio.value=p.price;
+  calcAcc();
 }
 function calcAcc(){
-  const qty=Math.max(1,+accQty.value||1);
-  accTotal.value=Math.max(0,qty*(+accPrecio.value||0)-(+accDescuento.value||0));
+  const cartTotal=accountCart.reduce((sum,item)=>sum+item.qty*item.unit_price,0);
+  accTotal.value=Math.max(0,cartTotal-(+accDescuento.value||0));
 }
+function renderAccountCart(){
+  accountCartList.innerHTML=accountCart.length?accountCart.map((item,index)=>`
+    <div class="cart-item">
+      <span><strong>${esc(item.product_name)}</strong> × ${item.qty} · ${fmtCOP(item.unit_price)} c/u</span>
+      <button type="button" class="danger qty-btn" onclick="removeAccountItem(${index})">Quitar</button>
+    </div>`).join(''):`<small style="color:var(--muted)">Agrega uno o más artículos al separado/fiado.</small>`;
+  calcAcc();
+}
+function removeAccountItem(index){accountCart.splice(index,1);renderAccountCart();}
+btnAddAccountItem.onclick=()=>{
+  const product=state.products.find(item=>item.id===accProduct.value);
+  if(!product)return alert('Selecciona un artículo.');
+  const qty=Math.max(1,Number(accQty.value)||0);
+  const unitPrice=Math.max(0,Number(accPrecio.value)||0);
+  const key=accSede.value==='Santa Bárbara'?'sb':'andes';
+  const alreadyAdded=accountCart.filter(item=>item.product_id===product.id).reduce((sum,item)=>sum+item.qty,0);
+  if((+product[key]||0)<alreadyAdded+qty)return alert(`Stock insuficiente para ${product.name} en ${accSede.value}.`);
+  const existing=accountCart.find(item=>item.product_id===product.id&&item.unit_price===unitPrice);
+  if(existing)existing.qty+=qty;
+  else accountCart.push({product_id:product.id,product_name:product.name,qty,unit_price:unitPrice});
+  renderAccountCart();
+};
 [accQty,accPrecio,accDescuento].forEach(el=>el.addEventListener('input',calcAcc));
 accProduct.addEventListener('change',()=>{
   const p=state.products.find(x=>x.id===accProduct.value);
-  if(p){accPrecio.value=p.price;accDescuento.value=0;calcAcc();}
+  if(p)accPrecio.value=p.price;
+  calcAcc();
 });
 accTipo.addEventListener('change',()=>{accAbono.value=accTipo.value==='separado'?10000:0});
 btnAddAccount.onclick=()=>{fillAccountProducts();accountDialog.showModal()};
@@ -1352,29 +1436,41 @@ accountsTypeFilter.addEventListener('change',renderAccounts);
 accountsStatusFilter.addEventListener('change',renderAccounts);
 accountForm.addEventListener('submit',async e=>{
   e.preventDefault();
-  const tipo=accTipo.value,sede=accSede.value,qty=Math.max(1,+accQty.value||1);
-  const p=state.products.find(x=>x.id===accProduct.value);
-  if(!p)return alert('Selecciona un artículo.');
+  const tipo=accTipo.value,sede=accSede.value;
+  if(!accountCart.length)return alert('Agrega al menos un artículo.');
   const total=+accTotal.value||0,abono=+accAbono.value||0;
   if(tipo==='separado'&&abono<10000)return alert('El separado mínimo es $10.000');
   if(abono>total)return alert('El abono supera el total.');
   const key=sede==='Santa Bárbara'?'sb':'andes';
-  if((+p[key]||0)<qty)return alert(`No hay stock suficiente (${qty}) en ${sede}`);
-  const before={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
-  p[key]-=qty;
-  const after={name:p.name,category:p.category,andes:p.andes,sb:p.sb,cost_price:p.cost_price,price:p.price};
-  recordInventoryEvent(p.id,p.name,tipo==='separado'?'Separado':'Fiado',before,after,sede,
-    `Clienta: ${accCliente.value.trim()} · Cantidad: ${qty}`);
-  saveState();render();await upsertProductCloud(p);
+  const quantities=new Map();
+  accountCart.forEach(item=>quantities.set(item.product_id,(quantities.get(item.product_id)||0)+item.qty));
+  for(const [productId,qty] of quantities){
+    const product=state.products.find(item=>item.id===productId);
+    if(!product||(+product[key]||0)<qty)return alert(`No hay stock suficiente (${qty}) para ${product?.name||productId} en ${sede}.`);
+  }
+  const items=accountCart.map(item=>({...item}));
+  const qty=items.reduce((sum,item)=>sum+item.qty,0);
+  const productName=items.map(item=>`${item.product_name} ×${item.qty}`).join(', ');
+  const updatedProducts=[];
+  for(const [productId,itemQty] of quantities){
+    const product=state.products.find(item=>item.id===productId);
+    const before={name:product.name,category:product.category,andes:product.andes,sb:product.sb,cost_price:product.cost_price,price:product.price};
+    product[key]-=itemQty;
+    const after={name:product.name,category:product.category,andes:product.andes,sb:product.sb,cost_price:product.cost_price,price:product.price};
+    recordInventoryEvent(product.id,product.name,tipo==='separado'?'Separado':'Fiado',before,after,sede,
+      `Clienta: ${accCliente.value.trim()} · Cantidad: ${itemQty}`);
+    updatedProducts.push(product);
+  }
+  saveState();render();for(const product of updatedProducts)await upsertProductCloud(product);
   let limite=null;
   if(tipo==='separado'){const d=new Date();d.setMonth(d.getMonth()+2);limite=d.toISOString().slice(0,10);}
   const acc={id:(tipo==='separado'?'SEP-':'FIA-')+Date.now().toString().slice(-6),
     tipo,cliente:accCliente.value.trim(),celular:accCelular.value.trim(),sede,
-    product_id:p.id,product_name:p.name,qty,total,abonado:abono,
+    product_id:items[0].product_id,product_name:productName,items,qty,total,abonado:abono,
     estado:abono>=total?'Pagado':'Activo',fecha_inicio:todayStr(),
     fecha_limite:limite,extension_autorizada:false,notas:accNotas.value.trim()};
   customerAccounts.unshift(acc);saveAccountsLocal();renderAccounts();
-  const method=accMetodo.value;accountDialog.close();e.target.reset();accAbono.value=10000;
+  const method=accMetodo.value;accountDialog.close();e.target.reset();accountCart=[];accAbono.value=10000;renderAccountCart();
   await syncAccountCloud(acc);await registerAccountIncome(acc,abono,method);
   alert(`${tipo} creado. Saldo: ${fmtCOP(accountBalance(acc))}${limite?' · Vence: '+limite:''}`);
 });
