@@ -574,9 +574,11 @@ function render(){
   document.getElementById('btnShareLowStock').classList.toggle('hidden',!isAdmin()||!lowItems.length);
   const filtered=state.products.filter(p=>{
     const matchText=(p.name+p.category+p.id).toLowerCase().includes(q);
-    const isLow=(+p.andes)+(+p.sb)<=4;
+    const siteStock=sede==='andes'?(+p.andes||0):sede==='santabarbara'?(+p.sb||0):(+p.andes||0)+(+p.sb||0);
+    const matchSede=sede==='all'||siteStock>0;
+    const isLow=siteStock<=4;
     const matchStock=sf==='all'||(sf==='low'&&isLow)||(sf==='ok'&&!isLow);
-    return matchText&&matchStock;
+    return matchText&&matchSede&&matchStock;
   });
   const totalAndes=state.products.reduce((a,p)=>a+(+p.andes||0),0);
   const totalSB=state.products.reduce((a,p)=>a+(+p.sb||0),0);
@@ -591,7 +593,9 @@ function render(){
     <div class="card"><div class="label">Valor venta</div><div class="val">${fmtCOP(saleVal)}</div>${isAdmin()?`<small style="color:var(--muted)">Costo: ${fmtCOP(costVal)}</small>`:''}</div>
     <div class="card"><div class="label">${isAdmin()?'Margen bruto':'Stock bajo'}</div><div class="val">${isAdmin()?fmtCOP(saleVal-costVal):low}</div><small style="color:var(--muted)">Alertas stock bajo: ${low}</small></div>`;
   document.getElementById('invBody').innerHTML=filtered.map(p=>{
-    const total=(+p.andes)+(+p.sb), isLow=total<=4;
+    const total=(+p.andes||0)+(+p.sb||0);
+    const siteStock=sede==='andes'?(+p.andes||0):sede==='santabarbara'?(+p.sb||0):total;
+    const isLow=siteStock<=4;
     return `<tr><td><strong>${esc(p.name)}</strong><br><small style="color:var(--muted)">${esc(p.id)}</small></td>
     <td>${esc(p.category)}</td><td>${p.andes}</td><td>${p.sb}</td>
     <td>${isAdmin()?fmtCOP(p.cost_price):'—'}</td><td>${fmtCOP(p.price)}</td>
