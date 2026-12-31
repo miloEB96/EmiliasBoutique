@@ -6,7 +6,7 @@
 <title>Emilia's Boutique — Inventario, Ventas, Facturas, Separados y Fiados</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
-<link rel="apple-touch-icon" href="./icon.svg">
+<link rel="apple-touch-icon" href="./icon-192.png">
 <meta name="theme-color" content="#121212">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://jfmexvcrihhsxyybrpym.supabase.co" crossorigin>
@@ -1435,6 +1435,15 @@ csvFileInput.addEventListener('change',async e=>{
 closeDate.value=todayStr();
 syncOpeningBaseInput();
 initAuthAndSync();
+</script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch((error) => {
+      console.warn("No se pudo registrar el service worker:", error);
+    });
+  });
+}
 </script>
 </body>
 </html>
