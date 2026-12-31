@@ -147,6 +147,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
         <select id="closeSede"><option>Andes</option><option>Santa Bárbara</option></select>
         <input id="closeDate" type="date">
         <input id="cashOpeningBase" type="number" min="0" step="1000" placeholder="Base efectivo (COP)" style="width:170px">
+        <button class="secondary" id="btnPrintClose">Imprimir cierre</button>
         <button class="secondary" id="btnCopyClose">Copiar resumen</button>
       </div>
     </div>
@@ -693,6 +694,86 @@ function renderCashClose(){
     <small style="color:var(--muted)"> / </small><strong style="color:#fca5a5">-${fmtCOP(totalOut)}</strong>
     <small style="color:var(--muted)"> (Neto: ${fmtCOP(totalIn-totalOut)})</small></div>`;
 }
+function thermalPrintShell(title,content){
+  const logoUrl=new URL('./receipt-logo.png',window.location.href).href;
+  const popup=window.open('','_blank','width=420,height=720');
+  if(!popup)return alert('El navegador bloqueó la ventana de impresión. Permite ventanas emergentes para imprimir.');
+  popup.document.open();
+  popup.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>${esc(title)}</title>
+    <style>
+      *{box-sizing:border-box}body{margin:0;background:#e8e8e8;color:#111;font-family:"Courier New",monospace;font-size:12px}
+      .toolbar{height:54px;background:#1e1e1e;display:flex;align-items:center;justify-content:center}
+      .toolbar button{border:0;border-radius:6px;background:#d4af37;color:#111;font-weight:700;padding:10px 18px}
+      .receipt{width:302px;margin:18px auto;background:#fff;padding:16px;box-shadow:0 6px 24px #0002}
+      .center{text-align:center}.logo{width:48px;height:48px;object-fit:contain;display:block;margin:0 auto 5px}
+      h1{font:800 16px Arial,sans-serif;margin:0 0 3px}.subtitle{font-size:10px}
+      .rule{border-top:1px dashed #222;margin:10px 0}.meta{display:flex;justify-content:space-between;gap:8px;margin:4px 0}
+      .row{display:grid;grid-template-columns:1fr 32px 72px;gap:5px;padding:7px 0;border-bottom:1px dashed #aaa}
+      .num{text-align:right;white-space:nowrap}.label{font-size:10px;color:#444;margin-top:2px}
+      .line{display:flex;justify-content:space-between;margin:5px 0}.grand{border-top:1px solid #222;padding-top:8px;margin-top:8px;font-size:16px;font-weight:800}
+      .foot{font-size:9px;line-height:1.35;text-align:center;margin-top:12px}
+      @page{size:80mm auto;margin:3mm}
+      @media print{body{background:#fff;font-size:10pt}.toolbar{display:none}.receipt{width:74mm;margin:0;padding:2mm;box-shadow:none}.logo{width:42px;height:42px}.subtitle,.label,.foot{font-size:7pt}}
+    </style></head><body><div class="toolbar"><button onclick="window.print()">Imprimir / Guardar PDF</button></div>
+    <main class="receipt"><header class="center"><img class="logo" src="${esc(logoUrl)}" alt="">
+    <h1>EMILIA'S BOUTIQUE</h1><div class="subtitle">COMPROBANTE INTERNO</div></header>
+    ${content}
+    <div class="rule"></div><div class="foot">Para cambios o trámites de garantía, agradecemos presentar este comprobante de compra.<br><br>No es factura electrónica válida ante la DIAN.</div>
+    </main></body></html>`);
+  popup.document.close();
+}
+function printSaleReceipt(id){
+  const sale=sales.find(item=>String(item.id)===String(id));
+  if(!sale)return alert('No se encontró esta venta.');
+  const exit=isExitRecord(sale);
+  const date=String(sale.sale_date||'');
+  const title=exit?'Comprobante de salida':'Comprobante de venta';
+  const itemName=esc(sale.product_name||'Venta');
+  const quantity=exit?'—':String(Math.max(0,Number(sale.qty)||0));
+  const amount=exit?Number(sale.unit_cost)||0:Number(sale.total_sale)||0;
+  const details=exit
+    ?`<div class="row"><div><strong>${itemName}</strong></div><div class="num">—</div><div class="num">${fmtCOP(amount)}</div></div>`
+    :`<div class="row"><div><strong>${itemName}</strong>${sale.product_id&&!['CARRITO','CARTERA','SALIDA-CAJA'].includes(sale.product_id)?`<div class="label">Ref. ${esc(sale.product_id)}</div>`:''}</div><div class="num">${quantity}</div><div class="num">${fmtCOP(amount)}</div></div>`;
+  const content=`<div class="rule"></div>
+    <div class="meta"><span>No. ${esc(sale.id)}</span><span>${esc(date)}</span></div>
+    <div class="meta"><span>Sede</span><span>${esc(sale.sede||'')}</span></div>
+    <div class="meta"><span>Pago</span><span>${esc(sale.payment_method||'')}</span></div>
+    ${sale.notes?`<div class="meta"><span>Nota</span><span>${esc(sale.notes)}</span></div>`:''}
+    <div class="rule"></div><div class="row" style="font-weight:700"><span>PRODUCTO</span><span class="num">CANT</span><span class="num">TOTAL</span></div>
+    ${details}<div class="line grand"><span>${exit?'SALIDA':'TOTAL'}</span><span>${fmtCOP(amount)}</span></div>
+    <div class="center" style="margin-top:12px;font-weight:700">${title}</div>`;
+  thermalPrintShell(title,content);
+}
+function printDailyClose(){
+  const{methods,stats,sede,date,base}=cashCloseStats();
+  const totalIn=methods.reduce((sum,method)=>sum+stats[method].in,0);
+  const totalOut=methods.reduce((sum,method)=>sum+stats[method].out,0);
+  const totalCount=methods.reduce((sum,method)=>sum+stats[method].count,0);
+  const methodRows=methods.map(method=>{
+    const entry=stats[method];
+    return `<div class="row"><div><strong>${esc(method)}</strong><div class="label">${entry.count} movimiento(s) · Entradas ${fmtCOP(entry.in)} · Salidas ${fmtCOP(entry.out)}</div></div><div></div><div class="num">${fmtCOP(entry.in-entry.out)}</div></div>`;
+  }).join('');
+  const content=`<div class="rule"></div>
+    <div class="center"><strong>CIERRE DIARIO DE CAJA</strong></div>
+    <div class="meta"><span>Sede</span><span>${esc(sede)}</span></div>
+    <div class="meta"><span>Fecha</span><span>${esc(date)}</span></div>
+    <div class="rule"></div>
+    <div class="row" style="font-weight:700"><span>MÉTODO / DETALLE</span><span></span><span class="num">NETO</span></div>
+    ${methodRows}
+    <div class="rule"></div>
+    <div class="line"><span>Movimientos</span><span>${totalCount}</span></div>
+    <div class="line"><span>Total ingresos</span><span>${fmtCOP(totalIn)}</span></div>
+    <div class="line"><span>Total salidas</span><span>${fmtCOP(totalOut)}</span></div>
+    <div class="line grand"><span>NETO DEL DÍA</span><span>${fmtCOP(totalIn-totalOut)}</span></div>
+    <div class="rule"></div>
+    <div class="line"><span>Base inicial efectivo</span><span>${fmtCOP(base)}</span></div>
+    <div class="line grand"><span>EFECTIVO ESPERADO</span><span>${fmtCOP(base+stats.Efectivo.in-stats.Efectivo.out)}</span></div>
+    <div class="foot">Verificar el efectivo esperado contra el conteo físico de caja.</div>`;
+  thermalPrintShell('Cierre diario de caja',content);
+}
+document.getElementById('btnPrintClose').addEventListener('click',printDailyClose);
 closeSede.addEventListener('change',()=>{syncOpeningBaseInput();renderCashClose()});
 closeDate.addEventListener('change',()=>{syncOpeningBaseInput();renderCashClose()});
 cashOpeningBase.addEventListener('input',()=>{
@@ -767,7 +848,8 @@ function renderSales(){
     <td>${exit?'<span class="badge low">Salida</span>':`<strong>${fmtCOP(s.total_sale)}</strong>`}</td>
     <td>${isAdmin()?`<span class="badge ${pv<0?'low':'ok'}">${fmtCOP(pv)}</span>`:'—'}</td>
     <td>${esc(s.payment_method)}</td><td>${esc(s.notes||'')}</td>
-    <td>${isAdmin()?`<button class="danger del-btn" onclick="removeSale('${s.id}')">Eliminar</button>`:''}</td></tr>`;
+    <td style="white-space:nowrap"><button class="qty-btn" onclick="printSaleReceipt('${esc(s.id)}')">Ticket</button>
+    ${isAdmin()?`<button class="danger del-btn" onclick="removeSale('${esc(s.id)}')">Eliminar</button>`:''}</td></tr>`;
   }).join(''):`<tr><td colspan="10" style="text-align:center;color:var(--muted)">No hay movimientos.</td></tr>`;
   const pagination=document.getElementById('salesPagination');
   pagination.replaceChildren();

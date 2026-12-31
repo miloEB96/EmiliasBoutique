@@ -1,10 +1,11 @@
-const CACHE_NAME = 'emilias-boutique-v5';
+const CACHE_NAME = 'emilias-boutique-v6';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icon-192.png',
-  './icon-512.png'
+  './icon-512.png',
+  './receipt-logo.png'
 ];
 
 self.addEventListener('install', (event) => {
