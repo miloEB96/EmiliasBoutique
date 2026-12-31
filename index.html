@@ -194,9 +194,9 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
     <input id="accountsSearch" type="search" placeholder="Buscar clienta, celular o artículo..." style="min-width:260px">
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <select id="accountsTypeFilter">
-        <option value="all">Separados y fiados</option>
+        <option value="all">Separados y créditos</option>
         <option value="separado">Solo separados</option>
-        <option value="fiado">Solo fiados</option>
+        <option value="fiado">Solo créditos</option>
       </select>
       <select id="accountsStatusFilter">
         <option value="all">Todos los estados</option>
@@ -205,7 +205,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
         <option value="Pagado">Pagados</option>
         <option value="Cancelado">Cancelados</option>
       </select>
-      <button type="button" class="primary" id="btnAddAccount">+ Separado / Fiado</button>
+      <button type="button" class="primary" id="btnAddAccount">+ Separado / Crédito</button>
     </div>
   </section>
   <section class="table-wrap"><table>
@@ -344,10 +344,10 @@ dialog::backdrop{background:rgba(0,0,0,.72)}.form-grid{display:grid;gap:10px;mar
   <div class="dialog-actions"><button type="button" onclick="generalPayDialog.close()">Cancelar</button><button class="primary">Distribuir abono</button></div>
 </form></dialog>
 
-<dialog id="accountDialog"><h3 style="color:var(--gold)">Nuevo separado / fiado</h3>
+<dialog id="accountDialog"><h3 style="color:var(--gold)">Nuevo separado / crédito</h3>
 <form id="accountForm" class="form-grid">
   <div class="price-bar">
-    <div class="price-field"><label>Tipo</label><select id="accTipo"><option value="separado">Separado</option><option value="fiado">Fiado</option></select></div>
+    <div class="price-field"><label>Tipo</label><select id="accTipo"><option value="separado">Separado</option><option value="fiado">Crédito</option></select></div>
     <div class="price-field"><label>Sede</label><select id="accSede"><option>Andes</option><option>Santa Bárbara</option></select></div>
   </div>
   <input id="accCliente" required placeholder="Nombre de la clienta">
@@ -1197,9 +1197,15 @@ function sendAccountReminder(id){
   const a=customerAccounts.find(x=>x.id===id);if(!a)return;
   const saldo=accountBalance(a);
   const phone=String(a.celular||'').replace(/\D/g,'');
-  const tipoTxt=a.tipo==='separado'?'separado':'fiado';
-  const venceTxt=a.tipo==='separado'&&a.fecha_limite?` (vencimiento: ${a.fecha_limite})`:'';
-  const msg=encodeURIComponent(`Hola ${a.cliente}, te saludamos de Emilia's Boutique (${a.sede}). Te recordamos tu ${tipoTxt} de ${formatAccountItems(a)}${venceTxt}. Saldo pendiente: ${fmtCOP(saldo)}.`);
+  const tipoTxt=a.tipo==='separado'?'separado':'crédito';
+  const venceTxt=a.tipo==='separado'&&a.fecha_limite?`\nFecha límite: ${a.fecha_limite}`:'';
+  const msg=encodeURIComponent(
+    `Hola ${a.cliente}, esperamos que estés muy bien 😊\n\n`+
+    `Te escribimos con cariño de Emilia's Boutique (${a.sede}) para compartirte el estado de tu ${tipoTxt}:\n`+
+    `Artículos: ${formatAccountItems(a)}${venceTxt}\n`+
+    `Saldo pendiente: ${fmtCOP(saldo)}.\n\n`+
+    `Cuando tengas oportunidad, puedes escribirnos si tienes alguna duda. ¡Gracias por elegirnos y confiar en nosotros! 💛`
+  );
   const url=phone?`https://wa.me/57${phone.startsWith('57')?phone.slice(2):phone}?text=${msg}`:`https://wa.me/?text=${msg}`;
   window.open(url,'_blank','noopener');
 }
@@ -1241,9 +1247,11 @@ btnSendHistWa.onclick=()=>{
   const phone=String(a.celular||'').replace(/\D/g,'');
   const lines=list.length?list.map(p=>`- ${p.payment_date}: ${fmtCOP(p.amount)} (${p.payment_method})`):['- Sin abonos detallados'];
   const msg=encodeURIComponent(
-    `Hola ${a.cliente}, este es tu extracto de Emilia's Boutique (${a.sede}):\n`+
+    `Hola ${a.cliente}, esperamos que estés muy bien 😊\n\n`+
+    `Te compartimos con mucho gusto el resumen de tu cuenta de Emilia's Boutique (${a.sede}):\n`+
     `Artículos: ${formatAccountItems(a)}\nTotal: ${fmtCOP(a.total)}\nAbonado: ${fmtCOP(a.abonado)}\nSaldo pendiente: ${fmtCOP(accountBalance(a))}\n\n`+
-    `Historial de abonos:\n${lines.join('\n')}`
+    `Historial de abonos:\n${lines.join('\n')}\n\n`+
+    `Si tienes alguna pregunta o necesitas que actualicemos tus datos, estamos para ayudarte. ¡Muchas gracias por tu confianza! 💛`
   );
   const url=phone?`https://wa.me/57${phone.startsWith('57')?phone.slice(2):phone}?text=${msg}`:`https://wa.me/?text=${msg}`;
   window.open(url,'_blank','noopener');
@@ -1290,14 +1298,14 @@ function renderAccounts(){
   accountsKpiGrid.innerHTML=`
     <div class="card"><div class="label">Saldo total en cartera</div><div class="val">${fmtCOP(saldo)}</div></div>
     <div class="card"><div class="label">Separados activos</div><div class="val">${customerAccounts.filter(a=>a.tipo==='separado'&&accountBalance(a)>0).length}</div></div>
-    <div class="card"><div class="label">Fiados activos</div><div class="val">${customerAccounts.filter(a=>(a.tipo==='fiado'||a.tipo==='credito')&&accountBalance(a)>0).length}</div></div>
+    <div class="card"><div class="label">Créditos activos</div><div class="val">${customerAccounts.filter(a=>(a.tipo==='fiado'||a.tipo==='credito')&&accountBalance(a)>0).length}</div></div>
     <div class="card"><div class="label">Vencidos / Hoy</div><div class="val" style="color:${overdueRows.length?'#fca5a5':'var(--gold)'}">${overdueRows.length} / ${dueTodayRows.length}</div></div>`;
   accountsBody.innerHTML=rows.length?rows.map(a=>{
     const st=accountStatus(a), dueState=accountDueState(a);
     const badgeLabel=dueState==='today'?'Vence hoy':st;
     const badgeClass=st==='Pagado'?'ok':(st==='Vencido'||st==='Cancelado')?'low':(dueState==='today'?'warn':'info');
     return`<tr><td><strong>${esc(a.cliente)}</strong><br><small style="color:var(--muted)">${esc(a.celular||'Sin teléfono')}</small></td>
-    <td><span class="badge info">${esc(a.tipo)}</span></td>
+    <td><span class="badge info">${a.tipo==='separado'?'Separado':'Crédito'}</span></td>
     <td>${esc(formatAccountItems(a))}<br><small style="color:var(--muted)">${esc(accountNotes(a))}</small></td>
     <td>${esc(a.sede)}</td><td>${fmtCOP(a.total)}</td>
     <td style="color:#86efac">${fmtCOP(a.abonado)}</td>
@@ -1311,7 +1319,7 @@ function renderAccounts(){
       ${a.tipo==='separado'&&isAdmin()&&accountBalance(a)>0?`<button class="qty-btn" onclick="extendAccount('${a.id}')">Extender</button>`:''}
       ${isAdmin()&&st!=='Cancelado'?`<button class="danger del-btn" onclick="cancelAccount('${a.id}')">Cancelar</button>`:''}
     </td></tr>`}).join('')
-    :`<tr><td colspan="10" style="text-align:center;color:var(--muted)">No hay separados ni fiados.</td></tr>`;
+    :`<tr><td colspan="10" style="text-align:center;color:var(--muted)">No hay separados ni créditos.</td></tr>`;
 }
 function editAccountPhone(id){
   const account=customerAccounts.find(item=>item.id===id);
@@ -1406,7 +1414,7 @@ function renderAccountCart(){
     <div class="cart-item">
       <span><strong>${esc(item.product_name)}</strong> × ${item.qty} · ${fmtCOP(item.unit_price)} c/u</span>
       <button type="button" class="danger qty-btn" onclick="removeAccountItem(${index})">Quitar</button>
-    </div>`).join(''):`<small style="color:var(--muted)">Agrega uno o más artículos al separado/fiado.</small>`;
+    </div>`).join(''):`<small style="color:var(--muted)">Agrega uno o más artículos al separado/crédito.</small>`;
   calcAcc();
 }
 function removeAccountItem(index){accountCart.splice(index,1);renderAccountCart();}
@@ -1457,7 +1465,7 @@ accountForm.addEventListener('submit',async e=>{
     const before={name:product.name,category:product.category,andes:product.andes,sb:product.sb,cost_price:product.cost_price,price:product.price};
     product[key]-=itemQty;
     const after={name:product.name,category:product.category,andes:product.andes,sb:product.sb,cost_price:product.cost_price,price:product.price};
-    recordInventoryEvent(product.id,product.name,tipo==='separado'?'Separado':'Fiado',before,after,sede,
+    recordInventoryEvent(product.id,product.name,tipo==='separado'?'Separado':'Crédito',before,after,sede,
       `Clienta: ${accCliente.value.trim()} · Cantidad: ${itemQty}`);
     updatedProducts.push(product);
   }
@@ -1682,7 +1690,7 @@ jsonFileInput.addEventListener('change',async e=>{
       `¿Restaurar respaldo de ${file.name}?\n`+
       `• Referencias: ${nextProducts.length}\n`+
       `• Ventas/salidas: ${nextSales.length}\n`+
-      `• Separados/fiados: ${nextAccounts.length}\n`+
+      `• Separados/créditos: ${nextAccounts.length}\n`+
       `• Abonos de cartera: ${nextPayments.length}\n`+
       (isAdmin()?`• Facturas: ${nextInvoices.length}\n`:'')+
       `Esto reemplazará los datos locales actuales.`
